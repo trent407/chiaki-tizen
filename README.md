@@ -189,8 +189,8 @@ Home is a reserved system key). If you use this path, just avoid the PS button.
   by wrongsounds (AGPL-3.0), a project that started from this one:
   `patches/0005` to `0007` (stream freeze, controller input, lost-frame and
   packet-loss counting), the audio/video sync method, the cleanup after a
-  dropped stream, automatic playback mode, frozen-picture detection and
-  controller selection come from there.
+  dropped stream, automatic playback mode, frozen-picture detection,
+  controller selection and the startup memory retry come from there.
 
 ## Licensing
 

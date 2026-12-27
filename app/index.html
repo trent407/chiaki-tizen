@@ -609,6 +609,8 @@
 <script src="js/psn-signaling.js"
   onload="window.__ctReport && window.__ctReport('loader', 'psn signaling loaded')"
   onerror="window.__ctReport && window.__ctReport('loader', 'psn signaling failed to load')"></script>
+<script src="js/wasm-memory-retry.js"
+  onerror="window.__ctReport && window.__ctReport('loader', 'memory retry failed to load')"></script>
 <script src="wasm_modules/chiaki-tizen.js"
   onload="window.__ctReport && window.__ctReport('loader', 'wasm loader script loaded')"
   onerror="window.__ctReport && window.__ctReport('loader', 'wasm loader script failed to load'); window.ChiakiTizen && window.ChiakiTizen._onModuleLoadFailed && window.ChiakiTizen._onModuleLoadFailed()"></script>

@@ -2400,8 +2400,13 @@ function onStreamConnected() {
 }
 
 function onStreamQuit(ev) {
+  // The user closed the stream: stopStream() has already cleaned up.
+  if (!state.streaming) return;
   markStreamMilestone('quitAt');
   setFailureStage('stream-quit', ev.reason || 'unknown');
+  // The core keeps the ended session until it is stopped and refuses to start
+  // another one while it exists.
+  if (C) C.sessionStop();
   state.streaming = false;
   state.currentHost = null;
   state.currentIsPs5 = false;

@@ -32,6 +32,11 @@ TV_IP="${TV_IP:-}"
 
 apply_patches() {
 	for patch in "$HERE"/patches/*.patch; do
+		# aia.h only exists in chiaki-ng from August 2026 onwards.
+		if [[ "$(basename "$patch")" == 0004-* && ! -f "$CHIAKI_NG_ROOT/lib/src/aia.h" ]]; then
+			echo "[patch] not needed for this chiaki-ng version: $(basename "$patch")"
+			continue
+		fi
 		if ! git -C "$CHIAKI_NG_ROOT" apply --check "$patch" 2>/dev/null; then
 			if git -C "$CHIAKI_NG_ROOT" apply --reverse --check "$patch" 2>/dev/null; then
 				echo "[patch] already applied: $(basename "$patch")"

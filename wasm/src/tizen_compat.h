@@ -193,9 +193,13 @@ static inline void ct_debug_tune_socket(int fd, int domain, int type, int protoc
 static inline ssize_t ct_debug_recv(int sockfd, void *buf, size_t len, int flags)
 {
 	ssize_t n = recv(sockfd, buf, len, flags);
-	if(n <= 0)
+	// Callers branch on errno, so logging must not disturb it. Would-block is
+	// routine on Tizen and takion.c already logs it at a limited rate.
+	int e = errno;
+	if(n == 0 || (n < 0 && e != EAGAIN && e != EWOULDBLOCK))
 		fprintf(stderr, "[ct_sock] recv fd=%d len=%zu -> %zd errno=%d (%s)\n",
-			sockfd, len, n, errno, strerror(errno));
+			sockfd, len, n, e, strerror(e));
+	errno = e;
 	return n;
 }
 

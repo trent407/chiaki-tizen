@@ -173,10 +173,18 @@ Home is a reserved system key). If you use this path, just avoid the PS button.
   adaptive triggers do not — those need raw HID, which Tizen's web sandbox
   doesn't expose. Pairing the controller directly to the console restores all of
   them natively — see "Controller setup".
-- Audio/video sync in kUltraLow mode is render-on-arrival; if audio drifts,
-  the next step is dropping PCM packets when the queue depth grows.
+- Audio/video sync: video timestamps are steered towards the audio clock by at
+  most 0.5 ms per frame, so the two cannot drift apart over a long session.
 - `PTHREAD_POOL_SIZE=16` is an estimate with headroom; if session start
   hangs, raise it (threads cannot spawn lazily once the pool is exhausted).
+
+## Credits
+
+- [chiaki-for-samsung-tv](https://github.com/wrongsounds/chiaki-for-samsung-tv)
+  by wrongsounds (AGPL-3.0), a project that started from this one:
+  `patches/0005` to `0007` (stream freeze, controller input, lost-frame and
+  packet-loss counting), the audio/video sync method and the cleanup after a
+  dropped stream come from there.
 
 ## Licensing
 

@@ -1,0 +1,30 @@
+diff --git a/lib/src/ctrl.c b/lib/src/ctrl.c
+index 7b1ce49d..2b01f3ee 100644
+--- a/lib/src/ctrl.c
++++ b/lib/src/ctrl.c
+@@ -1108,7 +1108,11 @@ static void ctrl_message_received_keyboard_open(ChiakiCtrl *ctrl, uint8_t *paylo
+ 
+ 	CtrlKeyboardOpenMessage *msg = (CtrlKeyboardOpenMessage *)payload;
+ 	msg->text_length = ntohl(msg->text_length);
+-	assert(payload_size == sizeof(CtrlKeyboardOpenMessage) + msg->text_length);
++	if(msg->text_length != payload_size - sizeof(CtrlKeyboardOpenMessage))
++	{
++		CHIAKI_LOGE(ctrl->session->log, "Ctrl received keyboard open with a wrong text length");
++		return;
++	}
+ 
+ 	uint8_t *buffer = msg->text_length > 0 ? malloc((size_t)msg->text_length + 1) : NULL;
+ 	if(buffer)
+@@ -1147,7 +1151,11 @@ static void ctrl_message_received_keyboard_text_change(ChiakiCtrl *ctrl, uint8_t
+ 
+ 	CtrlKeyboardTextResponseMessage *msg = (CtrlKeyboardTextResponseMessage *)payload;
+ 	msg->text_length1 = ntohl(msg->text_length1);
+-	assert(payload_size == sizeof(CtrlKeyboardTextResponseMessage) + msg->text_length1);
++	if(msg->text_length1 != payload_size - sizeof(CtrlKeyboardTextResponseMessage))
++	{
++		CHIAKI_LOGE(ctrl->session->log, "Ctrl received keyboard text with a wrong length");
++		return;
++	}
+ 
+ 	uint8_t *buffer = msg->text_length1 > 0 ? malloc((size_t)msg->text_length1 + 1) : NULL;
+ 	if(buffer)

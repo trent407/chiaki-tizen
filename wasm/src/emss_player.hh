@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <cstddef>
 #include <memory>
@@ -131,6 +132,18 @@ private:
 
 	uint64_t video_frame_index_ = 0;
 	uint64_t audio_sample_index_ = 0;
+
+	// A/V sync (from chiaki-for-samsung-tv). Both tracks share one time origin
+	// and audio is the master clock: the video clock is frame index / fps plus
+	// video_bias_, which is steered towards audio in tiny steps. A console that
+	// sends 59.94 fps, or a lost frame, therefore cannot build up an offset.
+	std::chrono::steady_clock::time_point origin_t_;
+	std::chrono::steady_clock::time_point last_audio_t_;
+	bool origin_set_ = false;
+	bool have_first_video_ = false;
+	bool have_first_audio_ = false;
+	double video_bias_ = 0.0;
+	double audio_base_ = 0.0;
 	uint64_t video_waiting_count_ = 0;
 	uint64_t audio_waiting_count_ = 0;
 	uint32_t audio_debug_count_ = 0;

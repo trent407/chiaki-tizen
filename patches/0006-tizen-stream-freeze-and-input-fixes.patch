@@ -1,0 +1,67 @@
+diff --git a/lib/src/feedbacksender.c b/lib/src/feedbacksender.c
+index 817544a..514572c 100644
+--- a/lib/src/feedbacksender.c
++++ b/lib/src/feedbacksender.c
+@@ -4,6 +4,7 @@
+ #include <chiaki/time.h>
+ 
+ #include <string.h>
++#include <unistd.h>
+ 
+ #define FEEDBACK_STATE_TIMEOUT_MIN_MS 8 // minimum time to wait between sending 2 packets
+ #define FEEDBACK_STATE_TIMEOUT_MAX_MS 200 // maximum time to wait between sending 2 packets
+@@ -270,7 +271,15 @@ static void *feedback_sender_thread_func(void *user)
+ 
+ 			err = chiaki_cond_timedwait_pred(&feedback_sender->state_cond, &feedback_sender->state_mutex, next_timeout, state_cond_check, feedback_sender);
+ 			if(err != CHIAKI_ERR_SUCCESS && err != CHIAKI_ERR_TIMEOUT)
+-				break;
++			{
++				// Ending the thread here silently stops all controller input for the rest
++				// of the session. Log it and carry on, with a short pause so a wait that
++				// keeps failing cannot spin.
++				CHIAKI_LOGE(feedback_sender->log, "FeedbackSender wait failed: %s", chiaki_error_string(err));
++				chiaki_mutex_unlock(&feedback_sender->state_mutex);
++				usleep(2000);
++				chiaki_mutex_lock(&feedback_sender->state_mutex);
++			}
+ 		}
+ 		else
+ 		{
+diff --git a/lib/src/takion.c b/lib/src/takion.c
+index 9916009..7c15783 100644
+--- a/lib/src/takion.c
++++ b/lib/src/takion.c
+@@ -1246,6 +1246,18 @@ static ChiakiErrorCode takion_recv(ChiakiTakion *takion, uint8_t *buf, size_t *b
+ 	}
+ 
+ 	CHIAKI_SSIZET_TYPE received_sz = recv(takion->sock, buf, *buf_size, 0);
++#if defined(__EMSCRIPTEN__)
++	// Tizen: the socket layer sometimes reports "readable" and then has nothing to
++	// read (EAGAIN). That is not a dead connection; treating it as one closed the
++	// socket and froze the stream with no error shown. Treat it as "no data yet".
++	if(received_sz < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
++	{
++		static unsigned int spurious = 0;
++		if(++spurious <= 5 || spurious % 1000 == 0)
++			CHIAKI_LOGW(takion->log, "Takion recv: no data despite readable socket (%u so far), continuing", spurious);
++		return CHIAKI_ERR_TIMEOUT;
++	}
++#endif
+ 	if(received_sz <= 0)
+ 	{
+ 		if(received_sz < 0)
+diff --git a/lib/src/videoreceiver.c b/lib/src/videoreceiver.c
+index c20c9b6..482b4ff 100644
+--- a/lib/src/videoreceiver.c
++++ b/lib/src/videoreceiver.c
+@@ -261,7 +261,9 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
+ 				event.video_fec_failure.idr_request_sent = idr_request_sent;
+ 				chiaki_session_send_event(video_receiver->session, &event);
+ 			}
+-		int32_t lost = video_receiver->frame_index_cur - next_frame_expected + 1;
++		// Frame numbers are 16-bit and wrap around; count the gap in 16-bit arithmetic so a
++		// wrap does not turn into a huge negative (or positive) number of lost frames.
++		int32_t lost = (int32_t)(ChiakiSeqNum16)((ChiakiSeqNum16)video_receiver->frame_index_cur - next_frame_expected + 1);
+ 		chiaki_mutex_lock(&video_receiver->frames_lost_mutex);
+ 		video_receiver->frames_lost += lost;
+ 		video_receiver->frames_lost_total += lost;

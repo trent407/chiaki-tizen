@@ -1,0 +1,59 @@
+diff --git a/lib/include/chiaki/packetstats.h b/lib/include/chiaki/packetstats.h
+index 104c8a9b..335c1ab9 100644
+--- a/lib/include/chiaki/packetstats.h
++++ b/lib/include/chiaki/packetstats.h
+@@ -22,6 +22,7 @@ typedef struct chiaki_packet_stats_t
+ 	ChiakiSeqNum16 seq_min; // sequence number that was max at the last reset
+ 	ChiakiSeqNum16 seq_max; // currently maximal sequence number
+ 	uint64_t seq_received; // total received packets since the last reset
++	bool seq_initialized; // false until the first sequence number after init/reset has been seen
+ } ChiakiPacketStats;
+ 
+ CHIAKI_EXPORT ChiakiErrorCode chiaki_packet_stats_init(ChiakiPacketStats *stats);
+diff --git a/lib/src/packetstats.c b/lib/src/packetstats.c
+index 58ef4c63..2aa0e778 100644
+--- a/lib/src/packetstats.c
++++ b/lib/src/packetstats.c
+@@ -16,6 +16,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_packet_stats_init(ChiakiPacketStats *stats)
+ 	stats->seq_min = 0;
+ 	stats->seq_max = 0;
+ 	stats->seq_received = 0;
++	stats->seq_initialized = false;
+ 	err = chiaki_mutex_unlock(&stats->mutex);
+ 	return err;
+ }
+@@ -50,9 +51,21 @@ CHIAKI_EXPORT void chiaki_packet_stats_push_generation(ChiakiPacketStats *stats,
+ 
+ CHIAKI_EXPORT void chiaki_packet_stats_push_seq(ChiakiPacketStats *stats, ChiakiSeqNum16 seq_num)
+ {
++	chiaki_mutex_lock(&stats->mutex);
++	if(!stats->seq_initialized)
++	{
++		// The first number we see is the baseline: starting at 0 would count everything before it as lost.
++		stats->seq_initialized = true;
++		stats->seq_min = seq_num;
++		stats->seq_max = seq_num;
++		stats->seq_received = 0; // the baseline itself is not counted, like the one left over after a reset
++		chiaki_mutex_unlock(&stats->mutex);
++		return;
++	}
+ 	stats->seq_received++;
+ 	if(chiaki_seq_num_16_gt(seq_num, stats->seq_max))
+ 		stats->seq_max = seq_num;
++	chiaki_mutex_unlock(&stats->mutex);
+ }
+ 
+ CHIAKI_EXPORT void chiaki_packet_stats_get(ChiakiPacketStats *stats, bool reset, uint64_t *received, uint64_t *lost)
+@@ -68,8 +81,10 @@ CHIAKI_EXPORT void chiaki_packet_stats_get(ChiakiPacketStats *stats, bool reset,
+ 	//		(unsigned long long)stats->gen_lost);
+ 
+ 	// seq
+-	uint64_t seq_diff = stats->seq_max - stats->seq_min; // overflow on purpose if max < min
+-	uint64_t seq_lost = stats->seq_received > seq_diff ? seq_diff : seq_diff - stats->seq_received;
++	// The 16-bit counter wraps around: do the subtraction in 16 bits so that max < min gives the
++	// real distance (the plain int subtraction went negative and became a huge number once converted).
++	uint64_t seq_diff = (ChiakiSeqNum16)(stats->seq_max - stats->seq_min);
++	uint64_t seq_lost = stats->seq_received >= seq_diff ? 0 : seq_diff - stats->seq_received;
+ 	*received += stats->seq_received;
+ 	*lost += seq_lost;
+ 

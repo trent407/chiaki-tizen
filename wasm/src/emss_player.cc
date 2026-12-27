@@ -1,5 +1,6 @@
 #include "emss_player.hh"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -20,6 +21,11 @@ constexpr const char *kH264Mime = "video/mp4; codecs=\"avc1.640028\"";  // H.264
 constexpr const char *kH265Mime = "video/mp4; codecs=\"hev1.1.6.L153.B0\"";      // HEVC Main@L5.1
 constexpr const char *kH265HdrMime = "video/mp4; codecs=\"hev1.2.4.L153.B0\"";   // HEVC Main10@L5.1 (HDR10)
 constexpr const char *kPcmMime = "audio/webm; codecs=\"pcm\"";
+
+// Largest A/V clock correction per video frame: small enough to be invisible.
+constexpr double kMaxSyncStepSeconds = 0.0005;
+// Without audio for this long, video follows real time instead.
+constexpr double kAudioStaleSeconds = 0.3;
 
 // The HDR10 metadata (SMPTE ST 2084 PQ transfer + mastering-display /
 // content-light SEI) travels in-band in the HEVC bitstream; selecting the
@@ -129,6 +135,11 @@ bool EmssPlayer::Start(const VideoConfig &video, const AudioConfig &audio)
 		setup_pending_ = true;
 		video_frame_index_ = 0;
 		audio_sample_index_ = 0;
+		origin_set_ = false;
+		have_first_video_ = false;
+		have_first_audio_ = false;
+		video_bias_ = 0.0;
+		audio_base_ = 0.0;
 		video_waiting_count_ = 0;
 		audio_waiting_count_ = 0;
 		audio_debug_count_ = 0;
@@ -333,7 +344,27 @@ bool EmssPlayer::PushVideoAccessUnit(const uint8_t *buf, size_t buf_size, int32_
 		video_frame_index_ += static_cast<uint64_t>(frames_lost);
 
 	double const frame_duration = 1.0 / static_cast<double>(video_config_.fps);
-	double const pts = static_cast<double>(video_frame_index_) * frame_duration;
+	double const frame_clock = static_cast<double>(video_frame_index_) * frame_duration;
+	auto const now = std::chrono::steady_clock::now();
+	if(!origin_set_)
+	{
+		origin_set_ = true;
+		origin_t_ = now;
+	}
+	double const wall = std::chrono::duration<double>(now - origin_t_).count();
+	if(!have_first_video_)
+		video_bias_ = wall; // audio may have started first
+	else
+	{
+		bool const audio_flowing = have_first_audio_
+			&& std::chrono::duration<double>(now - last_audio_t_).count() < kAudioStaleSeconds;
+		double const target = audio_flowing
+			? audio_base_ + static_cast<double>(audio_sample_index_) / static_cast<double>(audio_config_.sample_rate)
+			: wall;
+		video_bias_ += std::clamp(target - (frame_clock + video_bias_),
+			-kMaxSyncStepSeconds, kMaxSyncStepSeconds);
+	}
+	double const pts = frame_clock + video_bias_;
 
 	std::vector<uint8_t> first_key_with_header;
 	const uint8_t *packet_buf = buf;
@@ -380,6 +411,7 @@ bool EmssPlayer::PushVideoAccessUnit(const uint8_t *buf, size_t buf_size, int32_
 			video_session_id_ != samsung::wasm::kIgnoreSessionId ? 1 : 0);
 		return false;
 	}
+	have_first_video_ = true;
 	video_frame_index_++;
 	return true;
 }
@@ -407,7 +439,15 @@ void EmssPlayer::PushAudioPcm(const int16_t *pcm, size_t samples_per_channel)
 	}
 
 	double const rate = static_cast<double>(audio_config_.sample_rate);
-	double const pts = static_cast<double>(audio_sample_index_) / rate;
+	auto const now = std::chrono::steady_clock::now();
+	if(!origin_set_)
+	{
+		origin_set_ = true;
+		origin_t_ = now;
+	}
+	if(!have_first_audio_)
+		audio_base_ = std::chrono::duration<double>(now - origin_t_).count();
+	double const pts = audio_base_ + static_cast<double>(audio_sample_index_) / rate;
 	double const duration = static_cast<double>(samples_per_channel) / rate;
 	size_t const data_size = samples_per_channel * audio_config_.channels * sizeof(int16_t);
 	if(audio_debug_count_ < 8)
@@ -442,7 +482,11 @@ void EmssPlayer::PushAudioPcm(const int16_t *pcm, size_t samples_per_channel)
 
 	auto append_result = audio_track_.AppendPacket(pkt);
 	if(append_result)
+	{
+		have_first_audio_ = true;
+		last_audio_t_ = now;
 		audio_sample_index_ += samples_per_channel;
+	}
 	else
 		std::fprintf(stderr, "[emss] audio AppendPacket failed op=%d samples=%zu session=%d\n",
 			static_cast<int>(append_result.operation_result),

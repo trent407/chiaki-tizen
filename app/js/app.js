@@ -86,6 +86,32 @@ function detectTvModelYear() {
   return null;
 }
 
+// Major Tizen version of this TV, or 0 if unknown.
+function detectTizenVersion() {
+  var m = /Tizen (\d+)/.exec(navigator.userAgent || '');
+  if (m) return parseInt(m[1], 10);
+  try {
+    return parseInt(tizen.systeminfo.getCapability(
+      'http://tizen.org/feature/platform.version'), 10) || 0;
+  } catch (e) { return 0; }
+}
+
+// Tizen 9 and newer can show a black or frozen picture with the Ultra Low
+// latency player, so 'auto' uses the compatible one there.
+function useCompatiblePlayback(mode) {
+  if (mode === 'tizen9') return true;
+  if (mode === 'tizen8') return false;
+  return detectTizenVersion() >= 9;
+}
+
+function applyPlaybackMode() {
+  var mode = loadStreamSettings().playbackMode;
+  var compatible = useCompatiblePlayback(mode);
+  reportDiag('playback', 'mode=' + mode + ' tizen=' + (detectTizenVersion() || 'unknown') +
+    ' using=' + (compatible ? 'low (compatible)' : 'ultra low'));
+  C.setPlaybackMode(compatible ? 1 : 0);
+}
+
 function applyAutoPerformanceUi() {
   var year = detectTvModelYear();
   state.tvModelYear = year;
@@ -117,6 +143,11 @@ var state = {
   registTargetHost: null,
   autoRegistActive: false,
   gamepadTimer: null,
+  gamepadWatchdog: null,
+  frozenWatch: null,
+  restartStream: null,   // starts the current stream again
+  reconnectTimer: null,
+  lastReconnectAt: 0,
   currentIsPs5: false,
   currentIsRemote: false,
   currentVideoProfile: null,
@@ -260,6 +291,16 @@ function accountIdDecimal(b64) {
   }
   return dec.reverse().join('');
 }
+function normalizePlaybackMode(mode) {
+  return mode === 'tizen8' || mode === 'tizen9' ? mode : 'auto';
+}
+function loadPlaybackMode() {
+  var mode = localStorage.getItem('streamPlaybackChoice');
+  if (mode) return normalizePlaybackMode(mode);
+  // Before 'auto' existed, saving any setting also stored 'tizen8', so only
+  // 'tizen9' is known to have been a deliberate choice.
+  return localStorage.getItem('streamPlaybackMode') === 'tizen9' ? 'tizen9' : 'auto';
+}
 function loadStreamSettings() {
   var res = parseInt(localStorage.getItem('streamResolution') || '3', 10);
   var fps = parseInt(localStorage.getItem('streamFps') || '30', 10);
@@ -286,7 +327,7 @@ function loadStreamSettings() {
     bitrateLocal: localBitrate,
     bitrateRemote: remoteBitrate,
     codec: codec,
-    playbackMode: localStorage.getItem('streamPlaybackMode') === 'tizen9' ? 'tizen9' : 'tizen8'
+    playbackMode: loadPlaybackMode()
   };
 }
 function saveStreamSettings(settings) {
@@ -296,7 +337,7 @@ function saveStreamSettings(settings) {
   localStorage.setItem('streamHdr', codec === 'h265_hdr' ? '1' : '0');
   localStorage.setItem('streamBitrateLocal', String(settings.bitrateLocal || 0));
   localStorage.setItem('streamBitrateRemote', String(settings.bitrateRemote || 0));
-  localStorage.setItem('streamPlaybackMode', settings.playbackMode === 'tizen9' ? 'tizen9' : 'tizen8');
+  localStorage.setItem('streamPlaybackChoice', normalizePlaybackMode(settings.playbackMode));
   localStorage.setItem('streamCodec', codec);
   localStorage.setItem('streamCodecPS4', 'h264');
   localStorage.setItem('streamCodecLocalPS5', codec);
@@ -763,7 +804,7 @@ window.ChiakiTizen = {
     };
     window.ChiakiTizen.sessionStartRemote = function(ps5, registKeyB64, rpKeyB64,
       res, fps, hdr, bitrate, codec, ctrlFd, dataFd, psIp, psCtrlPort) {
-      C.setPlaybackMode(loadStreamSettings().playbackMode === 'tizen9' ? 1 : 0);
+      applyPlaybackMode();
       return C.sessionStartRemote(ps5, registKeyB64, rpKeyB64, res, fps, hdr, bitrate, codec,
         ctrlFd, dataFd, psIp, psCtrlPort);
     };
@@ -1511,6 +1552,7 @@ function activateConsole(card) {
 function startRemoteStream(saved) {
   if (!saved || !saved.registKeyB64 || !saved.rpKeyB64) { openRegist(saved && saved.host, saved && saved.ps5); return; }
   var host = saved.host, ps5 = !!saved.ps5;
+  state.restartStream = function() { startRemoteStream(saved); };
   setFailureStage('remote-session-start', '');
   resetStreamMilestones('remote ' + (ps5 ? 'ps5' : 'ps4'));
   show('stream');
@@ -2315,7 +2357,7 @@ function resetSavedData() {
   document.getElementById('setting-bitrate-local').value = '0';
   document.getElementById('setting-bitrate-remote').value = '0';
   document.getElementById('setting-codec').value = 'h265';
-  document.getElementById('setting-playback-mode').value = 'tizen8';
+  document.getElementById('setting-playback-mode').value = 'auto';
   populatePsnProfileSelect();
   syncAllTvSelects();
   document.getElementById('setting-psn-token').value = '';
@@ -2339,6 +2381,7 @@ function startStream(saved) {
     return;
   }
   var host = saved.host, ps5 = !!saved.ps5;
+  state.restartStream = function() { startStream(saved); };
   setFailureStage('local-session-start', '');
   resetStreamMilestones('local ' + (ps5 ? 'ps5' : 'ps4'));
   show('stream');
@@ -2363,7 +2406,7 @@ function startStream(saved) {
   var videoProfile = streamVideoProfileFor(ps5, false);
   state.currentVideoProfile = videoProfile;
   var hdr = (ps5 && videoProfile.codec === CODEC_H265_HDR) ? 1 : 0;
-  C.setPlaybackMode(streamSettings.playbackMode === 'tizen9' ? 1 : 0);
+  applyPlaybackMode();
   try {
     C.sessionStart(host, ps5 ? 1 : 0, saved.registKeyB64, saved.rpKeyB64,
       streamSettings.resolution, streamSettings.fps, hdr,
@@ -2379,6 +2422,13 @@ function startStream(saved) {
 }
 
 function stopStream() {
+  if (state.reconnectTimer) {
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = null;
+    show('consoles');
+    renderConsoleList();
+    return;
+  }
   if (!state.streaming) return;
   state.streaming = false;
   state.currentHost = null;
@@ -2402,6 +2452,9 @@ function onStreamConnected() {
 function onStreamQuit(ev) {
   // The user closed the stream: stopStream() has already cleaned up.
   if (!state.streaming) return;
+  // Only our own sessionStop() gives this reason, so it is the late end of the
+  // previous session, not of the one being started now.
+  if (ev.reason === 'Stopped') return;
   markStreamMilestone('quitAt');
   setFailureStage('stream-quit', ev.reason || 'unknown');
   // The core keeps the ended session until it is stopped and refuses to start
@@ -2416,6 +2469,17 @@ function onStreamQuit(ev) {
   closeHud();
   var overlay = document.getElementById('stream-overlay');
   overlay.classList.remove('hidden');
+  // A picture that freezes again within a minute is not worth another try.
+  if (ev.frozen && state.restartStream && Date.now() - state.lastReconnectAt > 60000) {
+    state.lastReconnectAt = Date.now();
+    overlay.classList.remove('error');
+    document.getElementById('stream-status').textContent = 'The picture froze. Reconnecting\u2026';
+    state.reconnectTimer = setTimeout(function() {
+      state.reconnectTimer = null;
+      if (state.screen === 'stream') state.restartStream();
+    }, 2000);
+    return;
+  }
   overlay.classList.add('error');
   document.getElementById('stream-status').textContent =
     'Disconnected: ' + (ev.reason || 'unknown');
@@ -2560,13 +2624,69 @@ function populateHud() {
 // Controller input: HTML5 Gamepad API (DualShock/DualSense over Bluetooth)
 // with the TV remote as a minimal fallback.
 // ---------------------------------------------------------------------------
+// Use the controller that was used most recently: the first entry can be a stale
+// one left behind by a Bluetooth reconnect. Tizen can freeze or zero a pad's
+// timestamp while its buttons keep working, so both are checked.
+// (From chiaki-for-samsung-tv.)
+var lastPadIndex = -1;
+var padActivity = {};   // index -> { id, sig, ts, at }
+function padSignature(p) {
+  var s = '';
+  for (var i = 0; i < p.buttons.length; i++) s += p.buttons[i] && p.buttons[i].pressed ? '1' : '0';
+  for (var j = 0; j < p.axes.length; j++) s += ',' + Math.round((p.axes[j] || 0) * 100);
+  return s;
+}
+function padLastActive(p, now) {
+  var a = padActivity[p.index];
+  var sig = padSignature(p), ts = p.timestamp || 0;
+  if (!a || a.id !== p.id) a = padActivity[p.index] = { id: p.id, sig: sig, ts: ts, at: 0 };
+  if (a.sig !== sig || a.ts !== ts) { a.sig = sig; a.ts = ts; a.at = now; }
+  return a.at;
+}
+function pickGamepad(pads) {
+  var best = null, bestAt = -1, current = null, currentAt = -1, now = Date.now();
+  for (var i = 0; i < pads.length; i++) {
+    var p = pads[i];
+    if (!p) continue;
+    var at = padLastActive(p, now);
+    if (p.connected === false && at < now - 1000) continue;
+    if (p.index === lastPadIndex) { current = p; currentAt = at; }
+    if (!best || at > bestAt || (at === bestAt && p.mapping === 'standard' && best.mapping !== 'standard')) {
+      best = p; bestAt = at;
+    }
+  }
+  if (current && currentAt >= bestAt) best = current;
+  if (best) lastPadIndex = best.index;
+  return best;
+}
+function resetPadChoice() { lastPadIndex = -1; padActivity = {}; }
+window.addEventListener('gamepadconnected', resetPadChoice);
+window.addEventListener('gamepaddisconnected', resetPadChoice);
+window.addEventListener('focus', resetPadChoice);
+
+// The link to the console can die without an error, leaving the last frame on
+// screen (seen by chiaki-for-samsung-tv on a 2024 TV). End the session if the
+// video clock stops for 6 s after it has been running.
+function startFrozenWatch() {
+  var startedAt = Date.now(), lastTime = -1, since = startedAt, moves = 0;
+  clearInterval(state.frozenWatch);
+  state.frozenWatch = setInterval(function() {
+    var now = Date.now();
+    if (!state.streaming || document.hidden) { since = now; return; }
+    var time = document.getElementById('stream-video').currentTime;
+    if (time !== lastTime) { lastTime = time; since = now; moves++; return; }
+    // Until the clock has moved a few times it says nothing about the picture.
+    if (moves < 4 || now - startedAt < 20000 || now - since < 6000) return;
+    onStreamQuit({ isError: true, frozen: true, reason: 'the picture froze (no video for 6 s)' });
+  }, 1000);
+}
+
 function startGamepadLoop() {
   var AXIS = 32767;
+  var lastPoll = 0, pollFailed = false;
   function poll() {
-    if (!state.streaming) return;
-    var pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    var gp = null;
-    for (var i = 0; i < pads.length; i++) if (pads[i]) { gp = pads[i]; break; }
+    lastPoll = Date.now();
+    var gp = pickGamepad(navigator.getGamepads ? navigator.getGamepads() : []);
 
     var buttons = state.remoteButtons;
     var l2 = 0, r2 = 0, lx = 0, ly = 0, rx = 0, ry = 0;
@@ -2600,14 +2720,33 @@ function startGamepadLoop() {
     }
 
     C.controllerState(buttons >>> 0, l2, r2, lx, ly, rx, ry);
-    state.gamepadTimer = requestAnimationFrame(poll);
   }
-  state.gamepadTimer = requestAnimationFrame(poll);
+  // One failed poll must not end controller input for the rest of the session.
+  function safePoll() {
+    try { poll(); } catch (e) {
+      if (!pollFailed) reportDiag('pad', 'poll error: ' + (e && e.message));
+      pollFailed = true;
+    }
+  }
+  function frame() {
+    if (!state.streaming) return;
+    safePoll();
+    state.gamepadTimer = requestAnimationFrame(frame);
+  }
+  state.gamepadTimer = requestAnimationFrame(frame);
+  // Animation frames can stop arriving; poll from a timer when they do.
+  clearInterval(state.gamepadWatchdog);
+  state.gamepadWatchdog = setInterval(function() {
+    if (state.streaming && Date.now() - lastPoll > 40) safePoll();
+  }, 20);
+  startFrozenWatch();
 }
 
 function stopGamepadLoop() {
   if (state.gamepadTimer) cancelAnimationFrame(state.gamepadTimer);
   state.gamepadTimer = null;
+  clearInterval(state.gamepadWatchdog); state.gamepadWatchdog = null;
+  clearInterval(state.frozenWatch); state.frozenWatch = null;
   state.remoteButtons = 0;
   stopRumble();
 }

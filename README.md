@@ -115,10 +115,10 @@ This is how every chiaki API call in this port was verified.
 During streaming, press the **Green** remote key to toggle a compact live
 bitrate, resolution, and frame-rate overlay.
 
-Settings → **Playback mode** lets you choose **Tizen 8 — Ultra Low latency**
-(the default, also for older TVs) or **Tizen 9 — Low latency compatibility**
-for TVs with frozen or black video. This selects a playback path, not an OS
-version. The choice is saved and applies to the next local or remote connection.
+Settings → **Playback mode** is **Automatic** by default: Ultra Low latency on
+TVs up to Tizen 8, and the Low latency compatibility mode on Tizen 9 and newer,
+where Ultra Low can give frozen or black video. You can also pick either one
+yourself; that selects a playback path, not an OS version. The choice is saved and applies to the next local or remote connection.
 
 ### Debug reports and saved data
 
@@ -188,8 +188,9 @@ Home is a reserved system key). If you use this path, just avoid the PS button.
 - [chiaki-for-samsung-tv](https://github.com/wrongsounds/chiaki-for-samsung-tv)
   by wrongsounds (AGPL-3.0), a project that started from this one:
   `patches/0005` to `0007` (stream freeze, controller input, lost-frame and
-  packet-loss counting), the audio/video sync method and the cleanup after a
-  dropped stream come from there.
+  packet-loss counting), the audio/video sync method, the cleanup after a
+  dropped stream, automatic playback mode, frozen-picture detection and
+  controller selection come from there.
 
 ## Licensing
 

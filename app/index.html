@@ -325,6 +325,7 @@
         <label>Playback mode
           <div class="tv-select-wrap">
             <select id="setting-playback-mode" class="native-select-source" tabindex="-1" aria-hidden="true">
+              <option value="auto">Automatic</option>
               <option value="tizen8">Tizen 8 — Ultra Low latency</option>
               <option value="tizen9">Tizen 9 — Low latency compatibility</option>
             </select>
@@ -344,7 +345,7 @@
           </div>
         </label>
       </div>
-      <p class="field-hint">Try Tizen 9 if video freezes or stays black. Tizen 8 uses Ultra Low latency and also supports older TVs. Changes apply on the next connection.</p>
+      <p class="field-hint">Automatic uses the compatible mode on Tizen 9 and newer, and Ultra Low latency on older TVs. If video freezes or stays black, try Tizen 9. Changes apply on the next connection.</p>
       <label class="legacy-hdr-row hidden">HDR (legacy)
         <div class="tv-select-wrap">
           <select id="setting-hdr" class="native-select-source" tabindex="-1" aria-hidden="true">

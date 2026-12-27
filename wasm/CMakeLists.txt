@@ -13,6 +13,14 @@
 cmake_minimum_required(VERSION 3.20)
 project(chiaki-tizen C CXX)
 
+# Samsung's toolchain file appends to an existing .a instead of replacing it, so
+# objects from a previous CHIAKI_NG_ROOT stay in the archive and get linked first.
+foreach(lang C CXX)
+	set(CMAKE_${lang}_CREATE_STATIC_LIBRARY
+		"<CMAKE_COMMAND> -E rm -f <TARGET>"
+		"<CMAKE_AR> rc <TARGET> <LINK_FLAGS> <OBJECTS>")
+endforeach()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 

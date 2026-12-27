@@ -6,7 +6,7 @@
 REPO="$(cd "$(dirname "$0")" && pwd)"
 EMSDK="/Users/trentconnor/tizen-emsdk"
 EMSDK_ENV="$EMSDK/env.sh"   # Samsung's activation wrapper (sets EM_CONFIG + PATH)
-# Build against the repo's VENDORED chiaki-ng (nanopb 0.4.9.1, patches applied),
+# Build against the repo's VENDORED chiaki-ng (mainline, December 2026),
 # which matches the pre-generated wasm/gen/takion.pb.* headers. NOT ~/chiaki-ng
 # (a stale 0.3.x checkout whose streamconnection.c won't compile against them).
 export CHIAKI_NG_ROOT="${CHIAKI_NG_ROOT:-$REPO/external/chiaki-ng}"

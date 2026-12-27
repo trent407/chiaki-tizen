@@ -8,7 +8,8 @@
 #      Activate it so `emcmake`/`emcc` are on PATH:
 #         source /path/to/emsdk/emsdk_env.sh
 #   2. chiaki-ng checked out next to this repo (or set CHIAKI_NG_ROOT):
-#         git clone --recurse-submodules https://github.com/streetpea/chiaki-ng.git
+#         git clone --recurse-submodules https://github.com/chiaki-ng/chiaki-ng.git
+#      The patches are tested against commit def191b43e20.
 #   3. Optional: Tizen Studio with TV extensions + a Samsung certificate
 #      profile (`tizen` CLI on PATH) if you want this script to sign/install.
 #

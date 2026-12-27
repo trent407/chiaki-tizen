@@ -1,6 +1,6 @@
 # chiaki-tizen
 
-A port of [chiaki-ng](https://github.com/streetpea/chiaki-ng) (open-source
+A port of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) (open-source
 PlayStation Remote Play) to Samsung Tizen Smart TVs, running chiaki's core
 protocol library as a WebAssembly module inside a Tizen web application.
 
@@ -67,15 +67,20 @@ the WASM Player in ultra-low latency mode, audio decoded to PCM in software.
     cannot mix socket and file descriptors)
   - makes `chiaki_socket_set_nonblock` a safe no-op (sockets are created
     `SOCK_NONBLOCK`; the extension has no `fcntl`)
+- `patches/0008-mbedtls-iv-hmac-buffer-overflow.patch` — chiaki-ng's mbedTLS
+  code wrote a 32-byte HMAC into a 16-byte buffer for every encrypted control
+  message; OpenSSL builds are not affected
 - `build.sh` — patch, build, assemble, and package either unsigned or signed WGTs
 
 ## Building
 
 1. Install the **Samsung Emscripten SDK** (their fork — vanilla emsdk lacks
    the Tizen Sockets Extension and WASM Player headers).
-2. `git clone --recurse-submodules https://github.com/streetpea/chiaki-ng.git`
+2. `git clone --recurse-submodules https://github.com/chiaki-ng/chiaki-ng.git`
    next to this repo (only `third-party/nanopb`, `jerasure`, `gf-complete`
-   submodules are strictly needed).
+   submodules are strictly needed), or set `CHIAKI_NG_ROOT` to its location.
+   The patches are written and tested against commit
+   `def191b43e20712294dea77eab97b6696a145924` (December 2026, the 1.10.1 core).
 3. `source <samsung-emsdk>/emsdk_env.sh`
 4. `./build.sh all`
 5. Sign and install `dist/chiaki-tizen-unsigned.wgt` with your preferred

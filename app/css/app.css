@@ -527,10 +527,16 @@ h2 { font-size: 52px; font-weight: 300; margin-bottom: 16px; letter-spacing: 0.0
 #regist-form .tv-select { width: 360px; }
 .video-settings-grid {
   display: grid;
-  grid-template-columns: 360px;
+  grid-template-columns: 360px 720px;
+  column-gap: 80px;
   row-gap: 0;
   align-items: start;
 }
+/* The second column holds what would not fit above the buttons in the first. */
+.video-settings-grid > label { grid-column: 1; }
+#setting-game-mode-row { grid-column: 2; grid-row: 1; }
+#setting-touchpad-row { grid-column: 2; grid-row: 2; }
+#setting-playback-mode-hint { grid-column: 2; grid-row: 3; align-self: center; }
 #setting-psn-redirect { width: 760px; }
 .settings-panel.psn-page #setting-psn-redirect { width: 100%; }
 .psn-auth { padding-top: 10px; }

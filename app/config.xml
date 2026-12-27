@@ -32,6 +32,8 @@
     <access origin="https://ca.account.sony.com" subdomains="true"/>
     <access origin="https://remoteplay.dl.playstation.net" subdomains="true"/>
     <access origin="https://api.qrserver.com" subdomains="true"/>
+    <!-- DsInputBridge, the optional DualSense helper on the TV itself -->
+    <access origin="http://127.0.0.1:8196" subdomains="false"/>
 
     <tizen:profile name="tv-samsung"/>
     <tizen:setting screen-orientation="landscape"

@@ -157,7 +157,31 @@ anywhere the app runs, but is limited to buttons/sticks/triggers (no rumble,
 mic, motion, or touchpad), and the **physical PS/Guide button will bounce you to
 the Samsung TV home screen** — Tizen intercepts it at the OS level before the app
 sees it, and there is no app-side override (the Gamepad API is polling-only, and
-Home is a reserved system key). If you use this path, just avoid the PS button.
+Home is a reserved system key). If you use this path, just avoid the PS button,
+or use the helper below.
+
+### Optional: DsInputBridge, for a DualSense paired to the TV
+
+[DsInputBridge](https://github.com/wrongsounds/chiaki-for-samsung-tv/tree/main/dualsense-bridge)
+is a small program from chiaki-for-samsung-tv that runs on the TV itself and can
+reach what a web app cannot. When it is running, this app uses it automatically:
+
+- touchpad (two fingers and the click) and motion controls
+- the PS button goes to the console instead of the Samsung menu
+- PS5 adaptive triggers, light bar and player lights
+- PS5 haptics, reduced to ordinary rumble
+- controller battery level, in the stream overlay
+- the TV's Game Mode, switched on while streaming (can be turned off in Settings)
+
+**It needs root access on the TV.** Neither project provides a way to get that, and
+the program is not included here. Its author has tested it on one TV, a 2021
+UE65AU9075; it has not been tested with this app on any TV.
+
+The app looks for it at `http://127.0.0.1:8196` on the TV. Settings shows two extra
+options when it is found, and the stream overlay has a **DualSense helper** line.
+Start it and connect the controller before starting a stream: adaptive triggers,
+lights and haptics are agreed with the PS5 at connection time. Without it, everything
+works as before.
 
 ## Known gaps / next steps
 
@@ -176,7 +200,8 @@ Home is a reserved system key). If you use this path, just avoid the PS button.
 - Controller paired to the TV: **rumble works** (chiaki rumble events drive the
   Gamepad API's `vibrationActuator`), but mic / motion / touchpad / haptics /
   adaptive triggers do not — those need raw HID, which Tizen's web sandbox
-  doesn't expose. Pairing the controller directly to the console restores all of
+  doesn't expose. DsInputBridge adds all but the mic on a rooted TV, and
+  pairing the controller directly to the console restores all of
   them natively — see "Controller setup".
 - Audio/video sync: video timestamps are steered towards the audio clock by at
   most 0.5 ms per frame, so the two cannot drift apart over a long session.
@@ -190,7 +215,8 @@ Home is a reserved system key). If you use this path, just avoid the PS button.
   `patches/0005` to `0007` (stream freeze, controller input, lost-frame and
   packet-loss counting), the audio/video sync method, the cleanup after a
   dropped stream, automatic playback mode, frozen-picture detection,
-  controller selection and the startup memory retry come from there.
+  controller selection and the startup memory retry come from there. So do
+  DsInputBridge and the way this app talks to it.
 
 ## Licensing
 

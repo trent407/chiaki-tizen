@@ -13,6 +13,7 @@
 //     variant silently corrupted every event this bridge sends).
 
 #include <chiaki/session.h>
+#include <chiaki/orientation.h>
 #include <chiaki/discoveryservice.h>
 #include <chiaki/regist.h>
 #include <chiaki/opusdecoder.h>
@@ -24,6 +25,7 @@
 #include <cstring>
 #include <cerrno>
 #include <atomic>
+#include <algorithm>
 #include <string>
 #include <memory>
 #include <functional>
@@ -220,6 +222,23 @@ BridgeState *g_state = nullptr;
 // UI preference only; no platform calls on the browser thread.
 std::atomic<bool> g_ultra_low_latency{true};
 
+// DsInputBridge, an optional helper program on the TV, reads the DualSense's
+// touchpad and motion sensors and writes its triggers and lights (see
+// app/js/dualsense-helper.js). Set for sessions that have it.
+std::atomic<bool> g_dualsense{false};
+struct DualSenseInput
+{
+	int tracking_id[2] = { -1, -1 }; // the kernel's id for the finger in each slot
+	int8_t touch_id[2] = { -1, -1 }; // chiaki's id for the same finger
+	uint16_t max_y = 1079;
+	ChiakiOrientationTracker orientation;
+	ChiakiAccelNewZero accel_zero;
+} g_dualsense_input;
+std::atomic<bool> g_motion_reset{false};
+// The console's own "vibration intensity" and "trigger effect intensity" settings.
+std::atomic<unsigned> g_haptic_percent{100};
+std::atomic<bool> g_trigger_effects_on{true};
+
 // TEMPORARY: the pthread worker main()/ct_init() run on — every ct_* entry
 // point that can touch a socket needs to actually execute here, not
 // wherever JS happened to call it from (see CT_DISPATCH_TO_WORKER).
@@ -406,6 +425,67 @@ void OpusSettingsCb(uint32_t channels, uint32_t rate, void *user)
 		return fields;
 	}
 
+// The DualSense's haptics are a 2-channel 16-bit waveform. The TV cannot play it
+// on the controller, so it is reduced to a rumble strength (0-255) per side.
+void HapticsFrameCb(uint8_t *buf, size_t buf_size, void *user)
+{
+	(void)user;
+	static std::chrono::steady_clock::time_point last_emit;
+	static unsigned peak[2] = { 0, 0 };
+	static bool silent = true;
+	size_t const frames = buf_size / (2 * sizeof(int16_t));
+	if(!frames)
+		return;
+	uint64_t sum[2] = { 0, 0 };
+	for(size_t i = 0; i < frames * 2; i++)
+	{
+		int16_t sample;
+		memcpy(&sample, buf + i * sizeof(sample), sizeof(sample));
+		sum[i % 2] += static_cast<uint64_t>(std::abs(static_cast<int>(sample)));
+	}
+	for(int side = 0; side < 2; side++)
+		peak[side] = std::max(peak[side],
+			static_cast<unsigned>(std::min<uint64_t>(sum[side] / frames / 48, 255))
+				* g_haptic_percent.load() / 100);
+
+	auto const now = std::chrono::steady_clock::now();
+	if(now - last_emit < std::chrono::milliseconds(40))
+		return;
+	bool const now_silent = !peak[0] && !peak[1];
+	if(!(silent && now_silent))
+	{
+		char fields[48];
+		std::snprintf(fields, sizeof(fields), "\"left\":%u,\"right\":%u", peak[0], peak[1]);
+		EmitEvent("haptic", fields);
+	}
+	last_emit = now;
+	silent = now_silent;
+	peak[0] = peak[1] = 0;
+}
+
+void ResetDualSenseInput(bool ps5)
+{
+	DualSenseInput &in = g_dualsense_input;
+	for(int slot = 0; slot < 2; slot++)
+		in.tracking_id[slot] = in.touch_id[slot] = -1;
+	in.max_y = ps5 ? 1079 : 941; // touchpad height the console expects
+	chiaki_orientation_tracker_init(&in.orientation);
+	chiaki_accel_new_zero_set_inactive(&in.accel_zero, false);
+	g_motion_reset = false;
+	g_haptic_percent = 100;
+	g_trigger_effects_on = true;
+}
+
+// Trigger effect as hex: the mode byte and its 10 parameters.
+std::string TriggerHex(uint8_t type, const uint8_t (&params)[10])
+{
+	char hex[23];
+	std::snprintf(hex, sizeof(hex), "%02x", type);
+	for(int i = 0; i < 10; i++)
+		std::snprintf(hex + 2 + i * 2, 3, "%02x", params[i]);
+	return hex;
+}
+
 	void SessionEventCb(ChiakiEvent *event, void *user)
 	{
 	auto *state = static_cast<BridgeState *>(user);
@@ -429,6 +509,41 @@ void OpusSettingsCb(uint32_t channels, uint32_t rate, void *user)
 			EmitEvent("rumble", fields);
 			break;
 		}
+		case CHIAKI_EVENT_MOTION_RESET:
+			g_motion_reset = true;
+			break;
+		case CHIAKI_EVENT_HAPTIC_INTENSITY:
+			g_haptic_percent = event->intensity == Off ? 0 : event->intensity == Weak ? 33
+				: event->intensity == Medium ? 50 : 100;
+			break;
+		case CHIAKI_EVENT_TRIGGER_INTENSITY:
+			g_trigger_effects_on = event->intensity != Off;
+			if(event->intensity == Off)
+			{
+				uint8_t const none[10] = {};
+				EmitEvent("triggerEffects", "\"left\":\"" + TriggerHex(0, none)
+					+ "\",\"right\":\"" + TriggerHex(0, none) + "\"");
+			}
+			break;
+		case CHIAKI_EVENT_TRIGGER_EFFECTS:
+			if(!g_trigger_effects_on)
+				break;
+			EmitEvent("triggerEffects", "\"left\":\""
+				+ TriggerHex(event->trigger_effects.type_left, event->trigger_effects.left)
+				+ "\",\"right\":\""
+				+ TriggerHex(event->trigger_effects.type_right, event->trigger_effects.right) + "\"");
+			break;
+		case CHIAKI_EVENT_LED_COLOR:
+		{
+			char fields[48];
+			std::snprintf(fields, sizeof(fields), "\"r\":%u,\"g\":%u,\"b\":%u",
+				event->led_state[0], event->led_state[1], event->led_state[2]);
+			EmitEvent("ledColor", fields);
+			break;
+		}
+		case CHIAKI_EVENT_PLAYER_INDEX:
+			EmitEvent("playerIndex", "\"index\":" + std::to_string(event->player_index));
+			break;
 			case CHIAKI_EVENT_QUIT:
 		{
 			if(state)
@@ -988,7 +1103,10 @@ namespace
 	// which case chiaki connects to `host` directly (unchanged behavior).
 	connect_info.holepunch_session = holepunch;
 	connect_info.enable_keyboard = false;
-	connect_info.enable_dualsense = false;
+	// Makes the console send haptics as audio instead of rumble commands, so only
+	// for sessions where the triggers and touchpad are worth that.
+	bool const dualsense = connect_info.ps5 && g_dualsense.load();
+	connect_info.enable_dualsense = dualsense;
 	connect_info.rudp_sock = nullptr;
 	connect_info.packet_loss_max = 0.05;
 	connect_info.enable_idr_on_fec_failure = true;
@@ -1062,6 +1180,16 @@ namespace
 	ChiakiAudioSink audio_sink;
 	chiaki_opus_decoder_get_sink(&g_state->opus_decoder, &audio_sink);
 	chiaki_session_set_audio_sink(&g_state->session, &audio_sink);
+	if(dualsense)
+	{
+		ChiakiAudioSink haptics_sink = {};
+		haptics_sink.user = g_state;
+		haptics_sink.frame_cb = HapticsFrameCb;
+		chiaki_session_set_haptics_sink(&g_state->session, &haptics_sink);
+	}
+	// A finger or button held when the last session ended must not carry over.
+	chiaki_controller_state_set_idle(&g_state->controller_state);
+	ResetDualSenseInput(connect_info.ps5);
 
 	chiaki_session_set_video_sample_cb(&g_state->session, VideoSampleCb, g_state);
 	chiaki_session_set_event_cb(&g_state->session, SessionEventCb, g_state);
@@ -1572,6 +1700,61 @@ CT_EXPORT void ct_controller_state(uint32_t buttons,
 	s.left_y = static_cast<int16_t>(left_y);
 	s.right_x = static_cast<int16_t>(right_x);
 	s.right_y = static_cast<int16_t>(right_y);
+	chiaki_session_set_controller_state(&g_state->session, &s);
+}
+
+// Whether the next session has a DualSense behind DsInputBridge.
+CT_EXPORT void ct_set_dualsense(int enabled)
+{
+	g_dualsense.store(enabled != 0);
+}
+
+// Touchpad and motion state from DsInputBridge. Ids are the kernel's, -1 for no
+// finger. Gyro in rad/s, acceleration in g, timestamp in microseconds (wraps).
+CT_EXPORT void ct_controller_dualsense_state(
+	int id0, int x0, int y0, int id1, int x1, int y1, int has_motion,
+	float gyro_x, float gyro_y, float gyro_z,
+	float accel_x, float accel_y, float accel_z, uint32_t timestamp_us)
+{
+	if(!g_state || !g_state->session_active)
+		return;
+	ChiakiControllerState &s = g_state->controller_state;
+	DualSenseInput &in = g_dualsense_input;
+	int const ids[2] = { id0, id1 };
+	int const xs[2] = { x0, x1 };
+	int const ys[2] = { y0, y1 };
+	// Lifted fingers first: the console state only has room for two.
+	for(int slot = 0; slot < 2; slot++)
+	{
+		if(in.touch_id[slot] < 0 || in.tracking_id[slot] == ids[slot])
+			continue;
+		chiaki_controller_state_stop_touch(&s, static_cast<uint8_t>(in.touch_id[slot]));
+		in.touch_id[slot] = -1;
+	}
+	for(int slot = 0; slot < 2; slot++)
+	{
+		in.tracking_id[slot] = ids[slot];
+		if(ids[slot] < 0)
+			continue;
+		uint16_t const x = static_cast<uint16_t>(std::max(0, std::min(xs[slot], 1919)));
+		uint16_t const y = static_cast<uint16_t>(std::max(0, std::min(ys[slot], 1079)) * in.max_y / 1079);
+		if(in.touch_id[slot] < 0)
+			in.touch_id[slot] = chiaki_controller_state_start_touch(&s, x, y);
+		else
+			chiaki_controller_state_set_touch_pos(&s, static_cast<uint8_t>(in.touch_id[slot]), x, y);
+	}
+	if(has_motion)
+	{
+		if(g_motion_reset.exchange(false))
+		{
+			// The way the controller is held now becomes level.
+			chiaki_accel_new_zero_set_active(&in.accel_zero, accel_x, accel_y, accel_z, false);
+			chiaki_orientation_tracker_init(&in.orientation);
+		}
+		chiaki_orientation_tracker_update(&in.orientation, gyro_x, gyro_y, gyro_z,
+			accel_x, accel_y, accel_z, &in.accel_zero, false, timestamp_us);
+		chiaki_orientation_tracker_apply_to_controller_state(&in.orientation, &s);
+	}
 	chiaki_session_set_controller_state(&g_state->session, &s);
 }
 

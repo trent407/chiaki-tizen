@@ -327,7 +327,10 @@ function loadStreamSettings() {
     bitrateLocal: localBitrate,
     bitrateRemote: remoteBitrate,
     codec: codec,
-    playbackMode: loadPlaybackMode()
+    playbackMode: loadPlaybackMode(),
+    // Only used with DsInputBridge
+    gameMode: localStorage.getItem('streamGameMode') !== '0',
+    touchClickOnly: localStorage.getItem('streamTouchClickOnly') === '1'
   };
 }
 function saveStreamSettings(settings) {
@@ -338,6 +341,10 @@ function saveStreamSettings(settings) {
   localStorage.setItem('streamBitrateLocal', String(settings.bitrateLocal || 0));
   localStorage.setItem('streamBitrateRemote', String(settings.bitrateRemote || 0));
   localStorage.setItem('streamPlaybackChoice', normalizePlaybackMode(settings.playbackMode));
+  if (settings.gameMode !== undefined)
+    localStorage.setItem('streamGameMode', settings.gameMode ? '1' : '0');
+  if (settings.touchClickOnly !== undefined)
+    localStorage.setItem('streamTouchClickOnly', settings.touchClickOnly ? '1' : '0');
   localStorage.setItem('streamCodec', codec);
   localStorage.setItem('streamCodecPS4', 'h264');
   localStorage.setItem('streamCodecLocalPS5', codec);
@@ -779,6 +786,10 @@ window.ChiakiTizen = {
       controllerState: Module.cwrap('ct_controller_state', null,
         ['number', 'number', 'number', 'number', 'number', 'number', 'number']),
       setPlaybackMode: Module.cwrap('ct_set_playback_mode', null, ['number']),
+      setDualsense: Module.cwrap('ct_set_dualsense', null, ['number']),
+      dualsenseState: Module.cwrap('ct_controller_dualsense_state', null,
+        ['number', 'number', 'number', 'number', 'number', 'number', 'number',
+         'number', 'number', 'number', 'number', 'number', 'number', 'number']),
       compatProbe: Module.cwrap('ct_compat_probe', 'number', []),
       // PSN over-the-internet transport (see app/js/psn-signaling.js)
       sessionStartRemote: Module.cwrap('ct_session_start_remote', 'number',
@@ -805,6 +816,7 @@ window.ChiakiTizen = {
     window.ChiakiTizen.sessionStartRemote = function(ps5, registKeyB64, rpKeyB64,
       res, fps, hdr, bitrate, codec, ctrlFd, dataFd, psIp, psCtrlPort) {
       applyPlaybackMode();
+      C.setDualsense(DualSenseHelper.status.pad ? 1 : 0);
       return C.sessionStartRemote(ps5, registKeyB64, rpKeyB64, res, fps, hdr, bitrate, codec,
         ctrlFd, dataFd, psIp, psCtrlPort);
     };
@@ -858,6 +870,10 @@ window.ChiakiTizen = {
         onStreamQuit(ev);
         break;
       case 'rumble': onRumble(ev.left, ev.right); break;
+      case 'haptic': onHaptic(ev.left, ev.right); break;
+      case 'triggerEffects': DualSenseHelper.setTriggers(ev.left, ev.right); break;
+      case 'ledColor': DualSenseHelper.setLightBar(ev.r, ev.g, ev.b); break;
+      case 'playerIndex': DualSenseHelper.setPlayer(ev.index); break;
       case 'streamStats':
         markStreamMilestone('firstStatsAt');
         state.lastStats = { kbps: ev.kbps, fps: ev.fps, width: ev.width,
@@ -1990,6 +2006,8 @@ function openSettings() {
   document.getElementById('setting-bitrate-remote').value = String(settings.bitrateRemote);
   document.getElementById('setting-codec').value = settings.codec;
   document.getElementById('setting-playback-mode').value = settings.playbackMode;
+  document.getElementById('setting-game-mode').value = settings.gameMode ? '1' : '0';
+  document.getElementById('setting-touchpad').value = settings.touchClickOnly ? '1' : '0';
   syncAllTvSelects();
   var authRow = document.getElementById('setting-psn-auth-row');
   if (authRow) authRow.classList.toggle('hidden', !PSN_AUTH_ENABLED || !window.ChiakiPSN);
@@ -2101,6 +2119,8 @@ function saveSettings() {
     bitrateLocal: parseInt(document.getElementById('setting-bitrate-local').value, 10) || 0,
     bitrateRemote: parseInt(document.getElementById('setting-bitrate-remote').value, 10) || 0,
     playbackMode: document.getElementById('setting-playback-mode').value,
+    gameMode: document.getElementById('setting-game-mode').value === '1',
+    touchClickOnly: document.getElementById('setting-touchpad').value === '1',
     codec: document.getElementById('setting-codec').value
   };
   saveStreamSettings(settings);
@@ -2280,6 +2300,7 @@ function showDebugReport() {
     'lastFailure stage=' + state.lastFailureStage +
       (state.lastFailureReason ? (' reason=' + redactDebugText(state.lastFailureReason)) : ''),
     'streamMilestones ' + milestoneSummary(),
+    'dualSenseHelper ' + compactJson(DualSenseHelper.status),
     'streamSummary ' + compactJson(state.streamSummary),
     'streamIssuesTail ' + compactJson(state.streamIssues),
     'compatProbe ' + compactJson(state.compatProbe),
@@ -2358,6 +2379,8 @@ function resetSavedData() {
   document.getElementById('setting-bitrate-remote').value = '0';
   document.getElementById('setting-codec').value = 'h265';
   document.getElementById('setting-playback-mode').value = 'auto';
+  document.getElementById('setting-game-mode').value = '1';
+  document.getElementById('setting-touchpad').value = '0';
   populatePsnProfileSelect();
   syncAllTvSelects();
   document.getElementById('setting-psn-token').value = '';
@@ -2407,6 +2430,7 @@ function startStream(saved) {
   state.currentVideoProfile = videoProfile;
   var hdr = (ps5 && videoProfile.codec === CODEC_H265_HDR) ? 1 : 0;
   applyPlaybackMode();
+  C.setDualsense(DualSenseHelper.status.pad ? 1 : 0);
   try {
     C.sessionStart(host, ps5 ? 1 : 0, saved.registKeyB64, saved.rpKeyB64,
       streamSettings.resolution, streamSettings.fps, hdr,
@@ -2618,6 +2642,11 @@ function populateHud() {
     hdrEl.className = requestedHdr ? '' : 'off';
   }
   document.getElementById('hud-ip').textContent = state.currentHost || '—';
+  var ds = DualSenseHelper.status;
+  var dsEl = document.getElementById('hud-dualsense');
+  dsEl.textContent = !ds.connected ? 'Not found' : !ds.pad ? 'No DualSense' :
+    'Connected' + (ds.battery === null ? '' : ', battery ' + ds.battery + '%');
+  dsEl.className = ds.pad ? 'ok' : 'off';
 }
 
 // ---------------------------------------------------------------------------
@@ -2689,6 +2718,8 @@ function startGamepadLoop() {
     var gp = pickGamepad(navigator.getGamepads ? navigator.getGamepads() : []);
 
     var buttons = state.remoteButtons;
+    if (DualSenseHelper.status.touchClick) buttons |= BTN.TOUCHPAD;
+    if (DualSenseHelper.status.psDown) buttons |= BTN.PS;
     var l2 = 0, r2 = 0, lx = 0, ly = 0, rx = 0, ry = 0;
 
     if (gp) {
@@ -2740,7 +2771,35 @@ function startGamepadLoop() {
     if (state.streaming && Date.now() - lastPoll > 40) safePoll();
   }, 20);
   startFrozenWatch();
+  startDualSenseHelper();
 }
+
+function startDualSenseHelper() {
+  var settings = loadStreamSettings();
+  DualSenseHelper.start({
+    gameMode: settings.gameMode,
+    clickOnly: settings.touchClickOnly
+  }, function(touch0, touch1, motion) {
+    var m = motion || {};
+    C.dualsenseState(touch0.id, touch0.x, touch0.y, touch1.id, touch1.x, touch1.y,
+      motion ? 1 : 0, m.gyroX || 0, m.gyroY || 0, m.gyroZ || 0,
+      m.accelX || 0, m.accelY || 0, m.accelZ || 0, m.timestampUs || 0);
+  }, pulsePs);
+}
+
+// Looked for on the menus, because a session has to know at its start whether
+// there is a DualSense behind the helper.
+function checkDualSenseHelper() {
+  if (!state.streaming) DualSenseHelper.check();
+}
+DualSenseHelper.onStatusChange(function(ds) {
+  reportDiag('dualsense', 'helper=' + ds.connected + ' pad=' + ds.pad + ' gameMode=' + ds.gameMode);
+  document.getElementById('setting-game-mode-row').classList.toggle('hidden',
+    !ds.connected || ds.gameMode === 'unavailable');
+  document.getElementById('setting-touchpad-row').classList.toggle('hidden', !ds.connected);
+});
+checkDualSenseHelper();
+setInterval(checkDualSenseHelper, 8000);
 
 function stopGamepadLoop() {
   if (state.gamepadTimer) cancelAnimationFrame(state.gamepadTimer);
@@ -2748,6 +2807,7 @@ function stopGamepadLoop() {
   clearInterval(state.gamepadWatchdog); state.gamepadWatchdog = null;
   clearInterval(state.frozenWatch); state.frozenWatch = null;
   state.remoteButtons = 0;
+  DualSenseHelper.stop();
   stopRumble();
 }
 
@@ -2775,7 +2835,32 @@ function applyRumble() {
   }
 }
 
+var hapticTimer = null, hapticSent = 0, rumbleActive = false;
+
 function onRumble(left, right) {
+  rumbleActive = left > 0 || right > 0;
+  hapticSent = 0;
+  setRumble(left, right);
+}
+
+// DualSense haptics, reduced to a strength per side by the core. Rumble the game
+// asks for itself has priority. (Curve from chiaki-for-samsung-tv.)
+function onHaptic(left, right) {
+  if (!state.streaming || rumbleActive) return;
+  var x = Math.min(1, Math.max(0, Math.max(left, right) - 20) / 235); // below 20 is noise
+  var v = Math.round(255 * 0.6 * Math.pow(x, 1.6));
+  if (v < 8) v = 0;
+  if (Math.abs(v - hapticSent) > 10 || !v !== !hapticSent) {
+    hapticSent = v;
+    setRumble(v * 0.5, v); // mostly the light motor
+  }
+  clearTimeout(hapticTimer);
+  hapticTimer = setTimeout(function() {
+    if (hapticSent && !rumbleActive) { hapticSent = 0; setRumble(0, 0); }
+  }, 150);
+}
+
+function setRumble(left, right) {
   rumbleState.strong = Math.max(0, Math.min(1, (left || 0) / 255));
   rumbleState.weak = Math.max(0, Math.min(1, (right || 0) / 255));
   if (rumbleState.timer) { clearInterval(rumbleState.timer); rumbleState.timer = null; }
@@ -2785,6 +2870,9 @@ function onRumble(left, right) {
 }
 
 function stopRumble() {
+  clearTimeout(hapticTimer);
+  hapticSent = 0;
+  rumbleActive = false;
   rumbleState.strong = 0; rumbleState.weak = 0;
   if (rumbleState.timer) { clearInterval(rumbleState.timer); rumbleState.timer = null; }
   var pads = navigator.getGamepads ? navigator.getGamepads() : [];

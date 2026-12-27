@@ -344,8 +344,29 @@
             <div id="setting-codec-menu" class="tv-select-menu hidden"></div>
           </div>
         </label>
+        <!-- These two are shown when DsInputBridge is found -->
+        <label id="setting-game-mode-row" class="hidden">TV Game Mode while streaming
+          <div class="tv-select-wrap">
+            <select id="setting-game-mode" class="native-select-source" tabindex="-1" aria-hidden="true">
+              <option value="1">On</option>
+              <option value="0">Off</option>
+            </select>
+            <button id="setting-game-mode-button" type="button" class="tv-input tv-select" data-nav data-select-for="setting-game-mode"></button>
+            <div id="setting-game-mode-menu" class="tv-select-menu hidden"></div>
+          </div>
+        </label>
+        <label id="setting-touchpad-row" class="hidden">DualSense touchpad
+          <div class="tv-select-wrap">
+            <select id="setting-touchpad" class="native-select-source" tabindex="-1" aria-hidden="true">
+              <option value="0">Touch and click</option>
+              <option value="1">Only while clicked</option>
+            </select>
+            <button id="setting-touchpad-button" type="button" class="tv-input tv-select" data-nav data-select-for="setting-touchpad"></button>
+            <div id="setting-touchpad-menu" class="tv-select-menu hidden"></div>
+          </div>
+        </label>
+        <p id="setting-playback-mode-hint" class="field-hint">Automatic uses the compatible mode on Tizen 9 and newer, and Ultra Low latency on older TVs. If video freezes or stays black, try Tizen 9. Changes apply on the next connection.</p>
       </div>
-      <p class="field-hint">Automatic uses the compatible mode on Tizen 9 and newer, and Ultra Low latency on older TVs. If video freezes or stays black, try Tizen 9. Changes apply on the next connection.</p>
       <label class="legacy-hdr-row hidden">HDR (legacy)
         <div class="tv-select-wrap">
           <select id="setting-hdr" class="native-select-source" tabindex="-1" aria-hidden="true">
@@ -446,6 +467,7 @@
         <dt>Codec</dt><dd id="hud-codec">&mdash;</dd>
         <dt>HDR</dt><dd id="hud-hdr">&mdash;</dd>
         <dt>Console IP</dt><dd id="hud-ip">&mdash;</dd>
+        <dt>DualSense helper</dt><dd id="hud-dualsense">&mdash;</dd>
       </dl>
       <div class="hud-actions">
         <button id="hud-home" class="tv-btn primary" data-hud-nav>&#9673; PS button</button>
@@ -603,6 +625,8 @@
 <script src="build-info.js"
   onload="window.__ctReport && window.__ctReport('loader', 'build info loaded')"
   onerror="window.__ctReport && window.__ctReport('loader', 'build info missing')"></script>
+<script src="js/dualsense-helper.js"
+  onerror="window.__ctReport && window.__ctReport('loader', 'dualsense helper client failed to load')"></script>
 <script src="js/app.js"
   onload="window.__ctReport && window.__ctReport('loader', 'app ui loaded')"
   onerror="window.__ctReport && window.__ctReport('loader', 'app ui failed to load')"></script>
